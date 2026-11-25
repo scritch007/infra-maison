@@ -1,0 +1,33 @@
+services:
+  nas-sync:
+    image: nas-sync:local
+    pull_policy: never
+    network_mode: host
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: "on-failure:3"
+    mem_limit: 512m
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    volumes:
+      - type: bind
+        source: /mnt/alldebrid
+        target: /mnt/alldebrid
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/raid1/samba/telechargements
+        target: /mnt/raid1/samba/telechargements
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "curl", "-q", "--fail", "--silent", "--show-error", "--max-time", "3", "http://192.168.100.36:8094/api/job"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

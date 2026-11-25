@@ -1,0 +1,21 @@
+(lan_only) {
+	@outside_lan not remote_ip 192.168.100.0/24
+	handle @outside_lan {
+		abort
+	}
+}
+
+sync.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	import lan_only
+	reverse_proxy 192.168.100.36:8094
+}
+
+status.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	import lan_only
+	root * /srv/nas-status
+	file_server
+}

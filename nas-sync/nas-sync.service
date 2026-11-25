@@ -1,0 +1,23 @@
+[Unit]
+Description=AllDebrid LAN folder copy picker
+Requires=docker.service
+BindsTo=alldebrid-webdav.service
+After=network-online.target docker.service alldebrid-webdav.service
+RequiresMountsFor=/mnt/raid1/samba/telechargements
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+User=benjamin
+Group=benjamin
+WorkingDirectory=/mnt/raid1/docker/nas-sync
+ExecStartPre=/usr/bin/mountpoint --quiet /mnt/alldebrid
+ExecStart=/usr/bin/docker compose up -d --wait --wait-timeout 60
+ExecStopPost=/usr/bin/docker compose down --timeout 15
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=90s
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target

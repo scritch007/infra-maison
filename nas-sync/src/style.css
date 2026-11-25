@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 850px; margin: 3rem auto; padding: 0 1.2rem; }
+nav { display: flex; align-items: center; gap: 1rem; }
+button { cursor: pointer; padding: .6rem 1rem; }
+button:disabled { cursor: default; }
+ul { padding: 0; list-style: none; }
+li { margin: .5rem 0; }
+li button { text-align: left; width: 100%; overflow-wrap: anywhere; }
+code, #path, #status { overflow-wrap: anywhere; }
+#error { color: #d33; white-space: pre-wrap; }
+.note { opacity: .8; font-size: .9rem; }
+progress { width: 100%; height: 1.2rem; }
+#progress h3 { font-size: 1rem; margin-bottom: .3rem; }
+#progress li { margin: .3rem 0; overflow-wrap: anywhere; font-size: .9rem; }
+#errors li { color: #d33; }

@@ -20,7 +20,8 @@ pas une sauvegarde des configurations, des photos, des bases ou des disques de V
   pas remplacé ou reconnecté, puis réintégré avec `mdadm --add`. `mdmonitor` est
   en échec faute d'adresse d'alerte dans `/etc/mdadm/mdadm.conf` : la panne
   n'a donc pas été signalée.
-- **Docker Compose** : trois projets indépendants, `plex`, `immich`, `downloads`.
+- **Docker Compose** : projets indépendants `plex`, `immich`, `downloads`,
+  `aiostreams` et `nas-sync`.
 - **Home Assistant** : VM KVM/QEMU gérée par libvirt, et non conteneur Docker.
 - **Samba** : un seul partage de fichiers, `/mnt/raid1/samba`.
 - **Cockpit** : interface d'administration du NAS.
@@ -58,6 +59,7 @@ Réseau local
 | Plex | <http://192.168.100.36:32400/web> | TCP 32400 | Interface web et diffusion des médias |
 | Immich | <http://192.168.100.36:2283> | TCP 2283 | Interface photos et API |
 | AriaNg | <http://192.168.100.36:6880> | TCP 6880 | Interface web de téléchargement |
+| Copie AllDebrid | <http://192.168.100.36:8094> | TCP 8094 | Sélecteur de dossiers Rust ; copies ponctuelles, LAN uniquement |
 | Aria2 RPC | `http://192.168.100.36:6800/jsonrpc` | TCP 6800 | API commandant Aria2 ; secret RPC obligatoire |
 | Samba | `\\192.168.100.36\samba` | TCP 445 | Seul partage de fichiers utilisateur |
 | Samba / NetBIOS | NAS | TCP 139, UDP 137 et 138 | Compatibilité et découverte réseau |
@@ -141,7 +143,7 @@ directement les URL externes renvoyées (débrideurs, etc.).
 | De → Vers | Autorisé | Le reste |
 | --- | --- | --- |
 | WAN → proxy | TCP 443 uniquement (redirection « HTTPS to Caddy proxy ») | Bloqué ; plus aucune redirection 80 ni UDP |
-| DMZ → LAN | HA TCP 8123 ; NAS TCP 2283, 32400, 6880, 6800, 3010 | Bloqué (SSH, SMB, Cockpit, VNC, autres machines) |
+| DMZ → LAN | HA TCP 8123 ; NAS TCP 2283, 32400, 6880, 6800, 8094, 3010 | Bloqué (SSH, SMB, Cockpit, VNC, autres machines) |
 | DMZ → Internet | TCP 443, DNS 53, NTP 123, ICMP, réponses | Bloqué (journalisé) |
 | DMZ → passerelle | DNS, DHCP, ICMP (règles système) | Administration bloquée |
 | LAN → DMZ | TCP 443 vers le proxy, ICMP, SSH depuis le PC d'administration | Bloqué (journalisé) |
@@ -161,6 +163,8 @@ d'administration ; le routage IP y est désactivé.
 | `scritch007.hopto.org` | Public (transition) | Home Assistant | No-IP | — |
 | `mangara-photos.hopto.org` | Public (transition) | Immich | No-IP | — |
 | `aio.skritchz.fr` | LAN + VPN | AIOStreams `192.168.100.36:3010` | Aucun | A → `192.168.30.10` |
+| `sync.skritchz.fr` | LAN | Copie AllDebrid | Aucun | A → `192.168.30.10` |
+| `status.skritchz.fr` | LAN | Liens vers les services | Aucun | A → `192.168.30.10` |
 
 - DNS de `skritchz.fr` hébergé chez **Cloudflare** (nuage gris : aucun proxy
   Cloudflare). Les enregistrements e-mail IONOS (MX, SPF, DMARC) ont été conservés.
@@ -171,13 +175,14 @@ d'administration ; le routage IP y est désactivé.
   distinct de celui de Caddy. Les noms publics ne dépendent plus d'un domaine
   `hopto.org`, souvent bloqué par les filtres d'entreprise.
 - Certificats **Let's Encrypt** obtenus et renouvelés automatiquement par Caddy :
-  DNS-01 via l'API Cloudflare pour `*.skritchz.fr`, TLS-ALPN-01 sur le port 443
-  pour les noms No-IP. Aucun port 80 nécessaire.
+  DNS-01 via l'API Cloudflare pour les noms `skritchz.fr`, TLS-ALPN-01 sur le
+  port 443 pour les noms No-IP. Aucun port 80 nécessaire.
 - Le jeton API Cloudflare (droits « Edit DNS » limités à la zone `skritchz.fr`)
   est stocké uniquement dans `/etc/caddy/caddy.env` sur la VM (root:caddy, 640).
 - Les noms privés refusent toute connexion dont l'adresse source n'est pas dans
-  `192.168.100.0/24` ou `192.168.60.0/24` (VPN), quel que soit l'en-tête
-  `X-Forwarded-For`.
+  `192.168.100.0/24` ou, pour ceux accessibles par VPN, `192.168.60.0/24`,
+  quel que soit l'en-tête `X-Forwarded-For`. Les sites `sync` et `status`
+  acceptent uniquement le LAN.
 - Home Assistant fait confiance au proxy `192.168.30.10/32` (Paramètres →
   Système → Réseau) ; l'entrée `172.30.33.0/24` (Nginx Proxy Manager interne) est conservée.
 
@@ -416,6 +421,145 @@ référence par celle d'une version validée. Immich conserve les références
 de son installation existante.
 
 ## 6. Utilisation des téléchargements et de Plex
+
+### AllDebrid / HTTP
+
+**État au 25 novembre 2026 :** rclone et le service systemd
+`alldebrid-webdav.service` sont installés sur le NAS. Après les échecs
+WebDAV (`404` à la racine et sous-dossier `links` introuvable), le remote
+`alldebrid` utilise désormais le backend **HTTP** avec l'URL privée du
+dossier `magnets` fournie par l'utilisateur. Le montage est actif et
+la navigation dans les dossiers a été vérifiée via le sélecteur web
+ci-dessous. Le nom historique du service est conservé. Son démarrage au
+boot est demandé par la dépendance de `nas-sync.service`.
+
+| Élément | Valeur |
+| --- | --- |
+| Point d'accès distant | URL privée sous `https://myfiles.debrid.it/`, dossier `magnets` (HTTPS sortant, TCP 443) |
+| Montage | `/mnt/alldebrid` via rclone/FUSE, en lecture seule, accessible à `benjamin` et root |
+| Service | `/etc/systemd/system/alldebrid-webdav.service` |
+| Configuration | `/etc/rclone-alldebrid/rclone.conf` (`benjamin:benjamin`, mode `600`) |
+| Ancienne configuration WebDAV | `/etc/rclone-alldebrid/rclone.conf.webdav-backup` (mode `600`, contient la clé API précédente) |
+| Publication | Pas de partage Samba ni de montage dans Plex ; le sélecteur web ci-dessous utilise TCP 8094 sur le LAN |
+
+Pour permettre au démon Docker d'attacher le montage, le service rclone
+utilise `--allow-other --default-permissions --dir-perms 0700 --file-perms 0600`,
+avec `user_allow_other` activé dans `/etc/fuse.conf`. Les permissions noyau
+limitent toujours l'accès à l'UID 1000 (`benjamin`) et à root. L'option
+`--allow-root` seule est ignorée par cette version de rclone.
+
+Le backend HTTP nécessite une page exposant des liens de fichiers directs
+et navigables sans JavaScript ni session de navigateur. Il ne rend pas une
+application web arbitraire montable. La clé API WebDAV n'est plus utilisée
+par le remote actif. L'URL privée tient lieu de secret : ne pas la mettre
+dans Git, dans les journaux partagés ou dans ce document.
+
+Depuis une session SSH sur le NAS, tester la liste, puis le montage :
+
+```bash
+rclone --config /etc/rclone-alldebrid/rclone.conf lsf alldebrid: &&
+  sudo systemctl start alldebrid-webdav.service &&
+  findmnt --mountpoint /mnt/alldebrid --output TARGET,FSTYPE,OPTIONS &&
+  ls -la /mnt/alldebrid &&
+  sudo systemctl enable alldebrid-webdav.service
+```
+
+Vérifier que la liste et le montage affichent bien les médias attendus :
+une liste vide ne prouve pas la compatibilité du dossier avec rclone HTTP.
+Cette séquence n'active le démarrage automatique qu'après les vérifications.
+Pour arrêter le montage et désactiver son démarrage automatique :
+`sudo systemctl disable --now alldebrid-webdav.service`.
+Arrêter et désactiver aussi `nas-sync.service` pour empêcher sa dépendance
+de relancer le montage au prochain démarrage.
+
+### Sélecteur web de copie AllDebrid (Rust / Docker)
+
+| Élément | Valeur |
+| --- | --- |
+| Interface | <http://192.168.100.36:8094> (LAN uniquement) |
+| Sources dans ce dépôt | `nas-sync/` : Rust/Axum, page HTML/JS, Dockerfile multi-stage, Compose et `deploy.ps1` |
+| Projet Compose sur le NAS | `/mnt/raid1/docker/nas-sync/compose.yml` |
+| Service de démarrage | `/etc/systemd/system/nas-sync.service`, activé au boot ; dépend de Docker et du montage AllDebrid |
+| Image | `nas-sync:local`, construite sur le PC en `linux/amd64`, exportée avec `docker save` puis chargée par SSH avec `docker load` |
+| Source du conteneur | `/mnt/alldebrid`, bind mount en lecture seule |
+| Destination | `/mnt/raid1/samba/telechargements`, seul bind mount accessible en écriture |
+| Exécution | UID/GID `1000:1000`, système de fichiers en lecture seule, aucune capacité Linux, limite mémoire 512 Mio |
+
+Ouvrir la page, naviguer dans un dossier, puis cliquer **Copy this folder**.
+Le chemin relatif complet est conservé : sélectionner `Serie/Saison 1`
+copie vers `/mnt/raid1/samba/telechargements/Serie/Saison 1`. Une seule
+copie peut tourner à la fois. C'est une copie ponctuelle, sans planification :
+les fichiers locaux existants sont ignorés, jamais écrasés ni supprimés.
+AllDebrid annonce parfois une taille de 0 octet pour des fichiers pourtant
+complets ; la copie utilise donc `--ignore-size` pour ne pas les rejeter.
+Le navigateur peut être fermé pendant la copie.
+La page affiche la progression transmise par rclone toutes les 2 secondes :
+fichiers copiés sur le total trouvé, fichiers déjà présents ignorés, volume
+copié, débit moyen, fichiers en cours et dernières erreurs. Le total de
+fichiers peut augmenter au début, pendant le parcours des dossiers.
+
+Le composant utilise le rclone inclus dans son image pour copier depuis le
+montage local ; il ne reçoit ni la clé API ni l'URL privée du compte.
+L'accès est limité aux clients `192.168.100.0/24`, avec validation de
+`Host` et de l'origine des demandes de copie. Il n'y a pas de connexion
+utilisateur : tous les clients de confiance du LAN peuvent lancer une
+copie. Ne pas publier ce port sur Internet.
+
+#### Noms privés
+
+La version déployée est prévue pour les clients du LAN uniquement :
+
+- `sync.skritchz.fr` donne accès au sélecteur via Caddy.
+- `status.skritchz.fr` présente des liens vers les interfaces web ; il ne
+  vérifie pas leur disponibilité. Les sources sont dans `nas-status/`.
+
+Le backend et les sites Caddy sont installés, les certificats HTTPS émis et les
+enregistrements DNS locaux créés. Les deux sites et la liste de dossiers ont
+été vérifiés depuis le LAN, ainsi que le rejet des requêtes de modification
+sans origine ou d'origine différente.
+
+Le port TCP 8094 a été ajouté à une politique UniFi existante vers le NAS.
+La règle active autorise ce port depuis la zone DMZ sans restriction à l'adresse
+du proxy ; le backend n'accepte toutefois que les clients du LAN et l'adresse
+du proxy. Pour limiter aussi le pare-feu au proxy, restreindre la source de la
+politique UniFi après avoir vérifié ses autres usages.
+
+Sur la VM proxy, la page est installée dans `/srv/nas-status/` et la
+configuration dans `/etc/caddy/sites.caddy`, importée par le Caddyfile.
+Pour redéployer le backend, vérifier qu'aucune copie n'est en cours avant de
+lancer `nas-sync/deploy.ps1` : le redémarrage interrompt une copie.
+
+Le sélecteur reste sans authentification : tout client du LAN peut lancer une
+copie. Caddy doit donc limiter ces deux sites à `192.168.100.0/24` en utilisant
+l'adresse réseau du client, pas un en-tête transmis par celui-ci. Le backend
+accepte aussi les requêtes provenant de l'adresse de la VM proxy avec le bon
+`Host` et, pour les modifications, la bonne `Origin`. Une compromission de la
+VM proxy pourra ainsi lancer des copies ; ne pas exposer TCP 8094 sur Internet.
+
+La construction locale exécute les tests Rust avant de produire l'image
+runtime ; aucun compilateur ni Cargo n'est requis sur le NAS. Les outils
+de compilation installés lors du premier essai ont été retirés. Depuis
+PowerShell sur le PC, exécuter `.\nas-sync\deploy.ps1` si la politique
+d'exécution locale autorise les scripts. Le script construit l'image,
+transfère une archive temporaire par SCP, la charge sur le NAS, puis
+redémarre le service et vérifie sa santé. Aucune image n'est publiée dans
+un registre. Le contexte Docker exclut tout sauf les sources Rust/web et
+les manifestes de dépendances ; aucun secret n'est embarqué.
+
+```bash
+sudo systemctl restart nas-sync.service
+docker compose -f /mnt/raid1/docker/nas-sync/compose.yml ps
+docker compose -f /mnt/raid1/docker/nas-sync/compose.yml logs --tail 100
+sudo journalctl -u nas-sync.service --no-pager -n 50
+```
+
+Le dernier état de copie est conservé en mémoire seulement. Un redémarrage
+du service interrompt la copie et efface cet état. Après un redémarrage du
+montage AllDebrid, redémarrer aussi `nas-sync.service` pour recréer le bind
+mount du conteneur. Il n'y a pas de garantie de reprise après interruption :
+vérifier les fichiers partiels avant de relancer, puisque les fichiers
+déjà présents sont ignorés. Aucune copie de médias utilisateur n'a été lancée lors
+de la validation ; les tests de copie utilisent des fichiers temporaires.
 
 ### AriaNg / Aria2
 
