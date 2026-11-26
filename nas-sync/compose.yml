@@ -25,6 +25,12 @@ services:
         target: /mnt/raid1/samba/telechargements
         bind:
           create_host_path: false
+      - type: bind
+        source: /etc/rclone-alldebrid/rclone.conf
+        target: /etc/rclone-alldebrid/rclone.conf
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "curl", "-q", "--fail", "--silent", "--show-error", "--max-time", "3", "http://192.168.100.36:8094/api/job"]
       interval: 10s

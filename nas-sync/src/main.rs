@@ -26,6 +26,10 @@ const SYNC_HOST: &str = "sync.skritchz.fr";
 const SYNC_ORIGIN: &str = "https://sync.skritchz.fr";
 const SOURCE: &str = "/mnt/alldebrid";
 const DESTINATION: &str = "/mnt/raid1/samba/telechargements";
+// The FUSE mount truncates reads of files AllDebrid lists as 0 bytes, so copies
+// read from the rclone remote behind the mount; the mount is only used to browse.
+const REMOTE: &str = "alldebrid:";
+const RCLONE_CONFIG: &str = "/etc/rclone-alldebrid/rclone.conf";
 
 const RECENT_ERRORS: usize = 5;
 
@@ -228,9 +232,14 @@ async fn require_mount() -> Result<(), String> {
     Ok(())
 }
 
-async fn copy_folder(source: PathBuf, target: PathBuf, job: SharedJob) -> Result<(), String> {
+async fn copy_folder(
+    source: String,
+    target: PathBuf,
+    config: &str,
+    job: SharedJob,
+) -> Result<(), String> {
     let mut child = Command::new("/usr/bin/rclone")
-        .args(["--config", "/dev/null", "copy"])
+        .args(["--config", config, "copy"])
         .arg(source)
         .arg(target)
         .args([
@@ -355,7 +364,16 @@ async fn start_copy(
         })
         .await;
         let result = match prepared {
-            Ok(Ok((source, target))) => copy_folder(source, target, app.job.clone()).await,
+            Ok(Ok((_, target))) => {
+                copy_folder(
+                    // Without the trailing slash, rclone's http backend treats the folder as a file.
+                    format!("{REMOTE}{}/", folder.path),
+                    target,
+                    RCLONE_CONFIG,
+                    app.job.clone(),
+                )
+                .await
+            }
             Ok(Err(error)) => Err(error),
             Err(error) => Err(format!("Copy preparation task failed: {error}")),
         };
@@ -596,7 +614,14 @@ mod tests {
             message: String::new(),
             progress: None,
         })));
-        copy_folder(from, to, job.clone()).await.unwrap();
+        copy_folder(
+            from.to_string_lossy().into_owned(),
+            to,
+            "/dev/null",
+            job.clone(),
+        )
+        .await
+        .unwrap();
         let progress = job.lock().await.as_ref().unwrap().progress.clone().unwrap();
         assert_eq!((progress.transfers, progress.checks), (1, 1));
         assert_eq!(progress.bytes, 3);

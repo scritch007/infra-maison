@@ -481,7 +481,8 @@ de relancer le montage au prochain démarrage.
 | Projet Compose sur le NAS | `/mnt/raid1/docker/nas-sync/compose.yml` |
 | Service de démarrage | `/etc/systemd/system/nas-sync.service`, activé au boot ; dépend de Docker et du montage AllDebrid |
 | Image | `nas-sync:local`, construite sur le PC en `linux/amd64`, exportée avec `docker save` puis chargée par SSH avec `docker load` |
-| Source du conteneur | `/mnt/alldebrid`, bind mount en lecture seule |
+| Source du conteneur | `/mnt/alldebrid` en lecture seule pour parcourir les dossiers ; copie lue directement depuis le remote rclone `alldebrid:` |
+| Configuration rclone | `/etc/rclone-alldebrid/rclone.conf`, bind mount en lecture seule (contient l'URL privée AllDebrid) |
 | Destination | `/mnt/raid1/samba/telechargements`, seul bind mount accessible en écriture |
 | Exécution | UID/GID `1000:1000`, système de fichiers en lecture seule, aucune capacité Linux, limite mémoire 512 Mio |
 
@@ -498,8 +499,13 @@ fichiers copiés sur le total trouvé, fichiers déjà présents ignorés, volum
 copié, débit moyen, fichiers en cours et dernières erreurs. Le total de
 fichiers peut augmenter au début, pendant le parcours des dossiers.
 
-Le composant utilise le rclone inclus dans son image pour copier depuis le
-montage local ; il ne reçoit ni la clé API ni l'URL privée du compte.
+Le composant utilise le rclone inclus dans son image. Il lit les fichiers
+directement depuis le remote `alldebrid:` et non via le montage FUSE : celui-ci
+tronque les lectures des fichiers annoncés à 0 octet (seuls les premiers
+64 Kio sont lus, puis plus rien), ce qui produirait des copies incomplètes
+sans erreur. Le conteneur reçoit donc la configuration rclone, avec l'URL
+privée du compte, en lecture seule : une compromission du service exposerait
+cet accès AllDebrid.
 L'accès est limité aux clients `192.168.100.0/24`, avec validation de
 `Host` et de l'origine des demandes de copie. Il n'y a pas de connexion
 utilisateur : tous les clients de confiance du LAN peuvent lancer une
