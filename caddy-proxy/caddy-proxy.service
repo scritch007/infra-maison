@@ -1,0 +1,20 @@
+[Unit]
+Description=Caddy reverse proxy (Kata micro-VM on the DMZ)
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+RequiresMountsFor=/mnt/raid1/docker/caddy-proxy
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+User=benjamin
+Group=benjamin
+WorkingDirectory=/mnt/raid1/docker/caddy-proxy
+ExecStart=/usr/bin/docker compose up -d --wait --wait-timeout 120
+ExecStop=/usr/bin/docker compose down --timeout 15
+TimeoutStartSec=180s
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# Keep these names until clients have moved to skritchz.fr.
+scritch007.hopto.org {
+	import tls_alpn_only
+	import access_log
+	reverse_proxy 192.168.100.21:8123
+}
+
+mangara-photos.hopto.org {
+	import tls_alpn_only
+	import access_log
+	reverse_proxy 192.168.100.36:2283
+}

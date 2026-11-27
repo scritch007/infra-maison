@@ -1,0 +1,87 @@
+# Managed reverse proxy for skritchz.fr (Kata micro-VM at 192.168.30.10).
+{
+	admin localhost:2019
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+	log {
+		output file /var/log/caddy/caddy.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+		level INFO
+	}
+}
+
+(cloudflare_dns) {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1 1.0.0.1
+	}
+}
+
+(tls_alpn_only) {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+}
+
+(private_only) {
+	@outside not remote_ip 192.168.100.0/24 192.168.60.0/24
+	handle @outside {
+		abort
+	}
+}
+
+(access_log) {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 50MiB
+			roll_keep 5
+		}
+	}
+}
+
+ha.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	reverse_proxy 192.168.100.21:8123
+}
+
+photos.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	reverse_proxy 192.168.100.36:2283
+}
+
+downloads.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	import private_only
+	handle /jsonrpc* {
+		reverse_proxy 192.168.100.36:6800
+	}
+	handle {
+		reverse_proxy 192.168.100.36:6880
+	}
+}
+
+plex.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	import private_only
+	reverse_proxy 192.168.100.36:32400
+}
+
+aio.skritchz.fr {
+	import cloudflare_dns
+	import access_log
+	import private_only
+	reverse_proxy 192.168.100.36:3010
+}
+
+import /etc/caddy/legacy-hopto.caddy
+import /etc/caddy/sites.caddy

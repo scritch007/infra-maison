@@ -1,0 +1,40 @@
+name: caddy-proxy
+
+# Runs Caddy inside a Kata Containers micro-VM attached directly to the DMZ
+# bridge. Deployed to /mnt/raid1/docker/caddy-proxy on the NAS; relative paths
+# below resolve there.
+services:
+  caddy:
+    build: .
+    image: caddy-proxy:local
+    pull_policy: build
+    runtime: kata
+    restart: on-failure
+    env_file: caddy.env
+    networks:
+      dmz:
+        ipv4_address: 192.168.30.10
+        mac_address: "52:54:00:30:00:10"
+    volumes:
+      # Kata cannot reach Docker's embedded resolver (127.0.0.11).
+      - ./resolv.conf:/etc/resolv.conf:ro
+      - ./data:/data
+      - ./config:/config
+      - ./logs:/var/log/caddy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  dmz:
+    driver: macvlan
+    driver_opts:
+      parent: br-dmz
+    ipam:
+      config:
+        - subnet: 192.168.30.0/24
+          gateway: 192.168.30.1
+          ip_range: 192.168.30.8/29

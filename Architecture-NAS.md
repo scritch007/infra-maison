@@ -133,10 +133,11 @@ directement les URL externes renvoyées (débrideurs, etc.).
 | Élément | Valeur |
 | --- | --- |
 | Réseau UniFi | `Proxy DMZ`, VLAN 30, `192.168.30.0/24`, passerelle `192.168.30.1`, zone pare-feu **DMZ**, sans DHCP ni IPv6 |
-| VM proxy | `proxy`, `192.168.30.10` (statique), Debian 13, 2 vCPU, 1 Gio, disque `/mnt/raid1/vms/proxy.qcow2` (+ `proxy-seed.iso` cloud-init, à conserver), UEFI, démarrage automatique par libvirt |
+| Proxy | Conteneur Docker `caddy-proxy-caddy-1` exécuté dans une micro-VM **Kata Containers** sur le NAS, `192.168.30.10` / MAC `52:54:00:30:00:10` (macvlan sur `br-dmz`). Définition versionnée dans `caddy-proxy/` |
+| Ancienne VM proxy | VM libvirt `proxy` (Debian 13), **arrêtée et sans autostart** depuis le 27 novembre 2026 ; disque `/mnt/raid1/vms/proxy.qcow2` conservé pour retour arrière |
 | NAS | Sous-interface `vlan30` (sur `br0`) et pont `br-dmz`, **sans adresse IP** : `/etc/netplan/60-proxy-dmz.yaml` |
 | Câble NAS | Inchangé : LAN natif + VLAN 30 étiqueté sur le même lien |
-| Administration | `ssh admin@192.168.30.10` (clé uniquement), autorisé seulement depuis le PC `192.168.100.136` |
+| Administration | Depuis le NAS : `cd /mnt/raid1/docker/caddy-proxy && docker compose ps/logs` ; pas de SSH dans le proxy |
 
 ### Pare-feu UniFi (politiques par zones, nom « Proxy DMZ isolation »)
 
@@ -178,7 +179,8 @@ d'administration ; le routage IP y est désactivé.
   DNS-01 via l'API Cloudflare pour les noms `skritchz.fr`, TLS-ALPN-01 sur le
   port 443 pour les noms No-IP. Aucun port 80 nécessaire.
 - Le jeton API Cloudflare (droits « Edit DNS » limités à la zone `skritchz.fr`)
-  est stocké uniquement dans `/etc/caddy/caddy.env` sur la VM (root:caddy, 640).
+  est stocké uniquement dans `/mnt/raid1/docker/caddy-proxy/caddy.env` sur le NAS
+  (benjamin, 600).
 - Les noms privés refusent toute connexion dont l'adresse source n'est pas dans
   `192.168.100.0/24` ou, pour ceux accessibles par VPN, `192.168.60.0/24`,
   quel que soit l'en-tête `X-Forwarded-For`. Les sites `sync` et `status`
@@ -186,27 +188,46 @@ d'administration ; le routage IP y est désactivé.
 - Home Assistant fait confiance au proxy `192.168.30.10/32` (Paramètres →
   Système → Réseau) ; l'entrée `172.30.33.0/24` (Nginx Proxy Manager interne) est conservée.
 
-### Caddy
+### Caddy (Kata Containers)
 
-| Élément | Emplacement |
+Le proxy est entièrement décrit dans `caddy-proxy/` (voir son README) : image
+construite depuis un Dockerfile (Caddy 2.11.9 + module `caddy-dns/cloudflare`
+0.2.4, Caddyfiles et page d'état intégrés), lancée par Docker Compose avec le
+runtime **Kata Containers**, qui démarre le conteneur dans une micro-VM QEMU
+avec son propre noyau (6.18) au lieu de partager celui du NAS.
+
+| Élément | Valeur |
 | --- | --- |
-| Binaire | `/usr/local/bin/caddy` — Caddy v2.11.9 + module `caddy-dns/cloudflare` v0.2.4 |
-| Configuration | `/etc/caddy/Caddyfile` ; noms No-IP dans `/etc/caddy/legacy-hopto.caddy` |
-| Secret | `/etc/caddy/caddy.env` |
-| Certificats / compte ACME | `/var/lib/caddy` |
-| Journaux | `/var/log/caddy/caddy.log`, `/var/log/caddy/access.log` |
-| Service | `caddy.service` (utilisateur `caddy`, systemd durci) |
-| Reconstruction du binaire | Sur le NAS : `docker run --rm -v DIR:/out caddy:2.11.9-builder xcaddy build v2.11.9 --with github.com/caddy-dns/cloudflare@v0.2.4 --output /out/caddy` |
+| Kata | 4.4.0 (archive statique officielle, sha256 vérifié) dans `/opt/kata` |
+| Runtime Docker | `kata` → `/opt/kata/runtime-rs/bin/containerd-shim-kata-v2`, déclaré dans `/etc/docker/daemon.json` (pris en compte par `systemctl reload docker`, sans redémarrer les conteneurs) |
+| Déploiement | `/mnt/raid1/docker/caddy-proxy` : fichiers Compose, `caddy.env`, `data/` (certificats, root 700), `config/`, `logs/` (`caddy.log`, `access.log`) |
+| Service | `caddy-proxy.service` (`docker compose up --wait`, exige le montage RAID), activé au démarrage |
+| Réseau | macvlan sur `br-dmz`, IP/MAC fixes reprises de l'ancienne VM ; DNS `192.168.30.1` via `resolv.conf` monté (Kata ne voit pas le résolveur interne de Docker) |
+| Mise à jour | Modifier `caddy-proxy/`, puis `caddy-proxy\deploy.ps1` depuis le PC (courte coupure) |
 
 ```bash
-ssh admin@192.168.30.10
-sudo systemctl status caddy
-sudo caddy validate --config /etc/caddy/Caddyfile   # après modification
-sudo systemctl reload caddy
-sudo tail -f /var/log/caddy/caddy.log
+ssh benjamin@192.168.100.36
+cd /mnt/raid1/docker/caddy-proxy
+systemctl status caddy-proxy
+docker compose ps
+sudo tail -f logs/caddy.log
+docker exec caddy-proxy-caddy-1 uname -r   # noyau de la micro-VM
 ```
 
-Mises à jour de sécurité Debian automatiques (`unattended-upgrades`).
+Bascule effectuée le 27 novembre 2026 après un essai parallèle sur `.11` ;
+les certificats et le compte ACME ont été copiés depuis l'ancienne VM. Tous
+les sites ont été revérifiés depuis le LAN (mêmes codes qu'avant, certificats
+valides) et Caddy voit l'adresse réelle des clients.
+
+Retour arrière : `sudo systemctl disable --now caddy-proxy`, puis
+`sudo virsh start proxy && sudo virsh autostart proxy`. Une fois la nouvelle
+solution éprouvée (dont un redémarrage du NAS), la VM `proxy`, son disque,
+`proxy-seed.iso` et `proxy-src/` pourront être supprimés.
+
+Différences avec l'ancienne VM : plus de pare-feu `nftables` ni de SSH dans le
+proxy (seul Caddy y tourne ; l'API d'administration n'écoute que sur
+localhost), le filtrage repose sur les politiques UniFi ; plus de mises à jour
+automatiques Debian : mettre à jour en changeant les versions du Dockerfile.
 
 ### Limites connues et points ouverts
 
@@ -517,7 +538,7 @@ La version déployée est prévue pour les clients du LAN uniquement :
 
 - `sync.skritchz.fr` donne accès au sélecteur via Caddy.
 - `status.skritchz.fr` présente des liens vers les interfaces web ; il ne
-  vérifie pas leur disponibilité. Les sources sont dans `nas-status/`.
+  vérifie pas leur disponibilité. Les sources sont dans `caddy-proxy/nas-status/`.
 
 Le backend et les sites Caddy sont installés, les certificats HTTPS émis et les
 enregistrements DNS locaux créés. Les deux sites et la liste de dossiers ont
@@ -530,8 +551,8 @@ du proxy ; le backend n'accepte toutefois que les clients du LAN et l'adresse
 du proxy. Pour limiter aussi le pare-feu au proxy, restreindre la source de la
 politique UniFi après avoir vérifié ses autres usages.
 
-Sur la VM proxy, la page est installée dans `/srv/nas-status/` et la
-configuration dans `/etc/caddy/sites.caddy`, importée par le Caddyfile.
+La page et `sites.caddy` sont dans `caddy-proxy/` et intégrés à l'image du
+proxy ; `caddy-proxy\deploy.ps1` les publie.
 Pour redéployer le backend, vérifier qu'aucune copie n'est en cours avant de
 lancer `nas-sync/deploy.ps1` : le redémarrage interrompt une copie.
 
