@@ -1,0 +1,23 @@
+name: aiostreams
+services:
+  aiostreams:
+    image: ghcr.io/viren070/aiostreams@sha256:bcfd8580695a50c8f464578a0e25af065f3bd17eac35ed82a733a18342ca9718
+    container_name: aiostreams
+    user: "1000:1000"
+    env_file: .env
+    ports:
+      - "192.168.100.36:3010:3000"
+    volumes:
+      - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

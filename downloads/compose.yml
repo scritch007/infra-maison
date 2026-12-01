@@ -1,0 +1,41 @@
+name: downloads
+services:
+  aria2:
+    image: p3terx/aria2-pro@sha256:086d1a37c586edb07ec0fb956bf9edd89d1d38d138ad5309ff96d510c8c9a011
+    container_name: aria2
+    entrypoint: /usr/local/bin/aria2c
+    command: ["--conf-path=/config/aria2.conf"]
+    user: "1000:1000"
+    ports:
+      - "192.168.100.36:6800:6800"
+    volumes:
+      - ./config:/config
+      - /mnt/raid1/samba:/downloads
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+  ariang:
+    image: p3terx/ariang@sha256:f11380189f095eff6d799af48302c84ce39ab83ead3af845c21c366fc87a0c2d
+    container_name: ariang
+    user: "1000:1000"
+    ports:
+      - "192.168.100.36:6880:6880"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

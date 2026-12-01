@@ -370,13 +370,17 @@ sur le disque système.
 | Composant | Fichier ou dossier de référence |
 | --- | --- |
 | Docker Compose Plex | `/mnt/raid1/docker/plex/compose.yml` |
+| Sources versionnées Plex | `plex/compose.yml` et `plex/plex.service` |
 | Paramètres persistants Plex | `/mnt/raid1/docker/plex/config/Library/Application Support/Plex Media Server/Preferences.xml` |
 | État complet Plex, métadonnées et journaux | `/mnt/raid1/docker/plex/config/Library/Application Support/Plex Media Server/` |
 | Docker Compose Immich | `/mnt/raid1/docker/immich/compose.yml` |
+| Sources versionnées Immich | `immich/compose.yml` et `immich/immich.service` |
 | Paramètres applicatifs Immich | Répartis entre Compose et la base PostgreSQL ; réglages dans l'administration Immich |
 | Docker Compose téléchargements | `/mnt/raid1/docker/downloads/compose.yml` |
+| Sources versionnées téléchargements | `downloads/compose.yml`, `downloads/downloads.service` et `downloads/config/aria2.conf.example` |
 | Réglages Aria2 | `/mnt/raid1/docker/downloads/config/aria2.conf` |
 | Connexion AriaNg / secret RPC | `/mnt/raid1/docker/downloads/connexion.txt` |
+| Sources versionnées AIOStreams | `aiostreams/compose.yml`, `aiostreams/aiostreams.service` et `aiostreams/.env.example` |
 | Docker Compose Gitea | `/mnt/raid1/docker/gitea/compose.yml` |
 | Données Gitea | `/mnt/raid1/gitea` |
 | Réglages de l'interface AriaNg | Stockage local du navigateur ; à renseigner sur un autre navigateur |

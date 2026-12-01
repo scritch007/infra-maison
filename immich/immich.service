@@ -1,0 +1,17 @@
+[Unit]
+Description=Immich Photo Management Service
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+RequiresMountsFor=/mnt/raid1
+
+[Service]
+Type=oneshot
+User=benjamin
+WorkingDirectory=/mnt/raid1/docker/immich
+ExecStart=/usr/bin/docker compose -f /mnt/raid1/docker/immich/compose.yml up -d
+ExecStop=/usr/bin/docker compose -f /mnt/raid1/docker/immich/compose.yml down
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
