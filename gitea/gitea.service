@@ -1,0 +1,20 @@
+[Unit]
+Description=Gitea self-hosted Git service
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+RequiresMountsFor=/mnt/raid1/docker/gitea /mnt/raid1/gitea
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+User=benjamin
+Group=benjamin
+WorkingDirectory=/mnt/raid1/docker/gitea
+ExecStart=/usr/bin/docker compose up -d --wait --wait-timeout 180
+ExecStop=/usr/bin/docker compose down --timeout 30
+TimeoutStartSec=240s
+TimeoutStopSec=45s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,40 @@
+name: gitea
+
+services:
+  gitea:
+    image: gitea/gitea:1.24
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+      GITEA__DEFAULT__APP_NAME: "Gitea"
+      GITEA__database__DB_TYPE: "sqlite3"
+      GITEA__server__DOMAIN: "git.skritchz.fr"
+      GITEA__server__ROOT_URL: "https://git.skritchz.fr/"
+      GITEA__server__SSH_DOMAIN: "192.168.100.36"
+      GITEA__server__SSH_PORT: "3022"
+      GITEA__server__SSH_LISTEN_PORT: "22"
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__service__REQUIRE_SIGNIN_VIEW: "false"
+    ports:
+      - "192.168.100.36:3000:3000"
+      - "192.168.100.36:3022:22"
+    volumes:
+      - /mnt/raid1/gitea:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "--spider",
+          "http://127.0.0.1:3000/api/healthz",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

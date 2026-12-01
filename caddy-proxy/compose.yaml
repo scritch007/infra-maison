@@ -1,10 +1,10 @@
 name: caddy-proxy
 
-# Runs Caddy inside a Kata Containers micro-VM attached directly to the DMZ
-# bridge. Deployed to /mnt/raid1/docker/caddy-proxy on the NAS; relative paths
-# below resolve there.
+# Runs two isolated Caddy Kata micro-VMs: one on the DMZ for public ingress and
+# one on the LAN for local access to every service. Deployed to
+# /mnt/raid1/docker/caddy-proxy on the NAS.
 services:
-  caddy:
+  caddy-public:
     build: .
     image: caddy-proxy:local
     pull_policy: build
@@ -28,6 +28,30 @@ services:
       retries: 3
       start_period: 20s
 
+  caddy-internal:
+    image: caddy-proxy:local
+    pull_policy: never
+    runtime: kata
+    restart: on-failure
+    env_file: caddy.env
+    command: ["caddy", "run", "--config", "/etc/caddy/internal.caddy", "--adapter", "caddyfile"]
+    ports:
+      - "192.168.100.36:443:443"
+    networks:
+      internal:
+        ipv4_address: 172.30.100.10
+    volumes:
+      - ./resolv-internal.conf:/etc/resolv.conf:ro
+      - ./data-internal:/data
+      - ./config-internal:/config
+      - ./logs-internal:/var/log/caddy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
 networks:
   dmz:
     driver: macvlan
@@ -38,3 +62,9 @@ networks:
         - subnet: 192.168.30.0/24
           gateway: 192.168.30.1
           ip_range: 192.168.30.8/29
+  internal:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.100.0/24
+          gateway: 172.30.100.1

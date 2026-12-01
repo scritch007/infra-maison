@@ -7,6 +7,7 @@ FROM caddy:2.11.9-alpine
 
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 COPY Caddyfile /etc/caddy/Caddyfile
+COPY internal.caddy /etc/caddy/internal.caddy
 COPY legacy-hopto.caddy /etc/caddy/legacy-hopto.caddy
 COPY sites.caddy /etc/caddy/sites.caddy
 COPY nas-status/ /srv/nas-status/

@@ -4,8 +4,8 @@ $nas = "benjamin@192.168.100.36"
 $remote = "/mnt/raid1/docker/caddy-proxy"
 
 $files = @(
-    "Dockerfile", "Caddyfile", "legacy-hopto.caddy", "sites.caddy",
-    "compose.yaml", "resolv.conf", "caddy-proxy.service",
+    "Dockerfile", "Caddyfile", "internal.caddy", "legacy-hopto.caddy", "sites.caddy",
+    "compose.yaml", "resolv.conf", "resolv-internal.conf", "caddy-proxy.service",
     "nas-status/index.html", "nas-status/style.css"
 )
 
@@ -20,6 +20,7 @@ $script = @'
 set -eu
 cd /mnt/raid1/docker/caddy-proxy
 test -f caddy.env || { echo "caddy.env (CF_API_TOKEN) is missing" >&2; exit 1; }
+mkdir -p data-internal config-internal logs-internal
 docker compose config --quiet
 docker compose build
 sudo -n install -m 0644 caddy-proxy.service /etc/systemd/system/caddy-proxy.service

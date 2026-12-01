@@ -1,6 +1,6 @@
 # Architecture du NAS
 
-État vérifié le **11 novembre 2026**.
+État vérifié le **1 décembre 2026**.
 
 Ce document décrit l'architecture, les ports, les dossiers et l'emplacement des
 configurations. Il ne contient **aucun mot de passe ni jeton**, et ne constitue
@@ -21,7 +21,7 @@ pas une sauvegarde des configurations, des photos, des bases ou des disques de V
   en échec faute d'adresse d'alerte dans `/etc/mdadm/mdadm.conf` : la panne
   n'a donc pas été signalée.
 - **Docker Compose** : projets indépendants `plex`, `immich`, `downloads`,
-  `aiostreams` et `nas-sync`.
+  `aiostreams`, `nas-sync` et `gitea`.
 - **Home Assistant** : VM KVM/QEMU gérée par libvirt, et non conteneur Docker.
 - **Samba** : un seul partage de fichiers, `/mnt/raid1/samba`.
 - **Cockpit** : interface d'administration du NAS.
@@ -60,6 +60,8 @@ Réseau local
 | Immich | <http://192.168.100.36:2283> | TCP 2283 | Interface photos et API |
 | AriaNg | <http://192.168.100.36:6880> | TCP 6880 | Interface web de téléchargement |
 | Copie AllDebrid | <http://192.168.100.36:8094> | TCP 8094 | Sélecteur de dossiers Rust ; copies ponctuelles, LAN uniquement |
+| Gitea | <https://git.skritchz.fr> (LAN/VPN uniquement) | HTTPS 443 via Caddy | Dépôts Git ; authentification, inscriptions désactivées |
+| Gitea SSH (LAN) | `ssh://git@192.168.100.36:3022` | TCP 3022 | SSH Git depuis le LAN ; non exposé sur Internet |
 | Aria2 RPC | `http://192.168.100.36:6800/jsonrpc` | TCP 6800 | API commandant Aria2 ; secret RPC obligatoire |
 | Samba | `\\192.168.100.36\samba` | TCP 445 | Seul partage de fichiers utilisateur |
 | Samba / NetBIOS | NAS | TCP 139, UDP 137 et 138 | Compatibilité et découverte réseau |
@@ -96,18 +98,40 @@ AriaNg et Aria2 utilisent HTTP sur le LAN, sans chiffrement du transport.
 
 ## 2bis. Proxy inverse isolé (DMZ) — mis en place le 11 novembre 2026
 
-Toutes les requêtes HTTPS entrantes passent par une **VM proxy dédiée**,
-isolée dans un VLAN DMZ. Home Assistant ne reçoit plus de trafic Internet direct.
+Les requêtes HTTPS publiques passent par une **micro-VM Caddy dédiée**,
+isolée dans un VLAN DMZ. Les clients LAN/VPN utilisent une seconde micro-VM
+Caddy sur le réseau interne, qui dessert aussi les noms publics. Home Assistant
+et Immich restent accessibles depuis Internet, tandis que Gitea est local.
 
 ```text
 Internet -- TCP 443 --> UniFi (DNAT) --> VM proxy 192.168.30.10 (VLAN 30, zone DMZ)
                                             +--> HA        192.168.100.21:8123
                                             +--> Immich    192.168.100.36:2283
+LAN/VPN -- TCP 443 --> Caddy interne via 192.168.100.36:443 (VLAN LAN)
+                                            +--> HA        192.168.100.21:8123
+                                            +--> Immich    192.168.100.36:2283
+                                            +--> Gitea     192.168.100.36:3000 (local)
                                             +--> Plex      192.168.100.36:32400 (privé)
                                             +--> AriaNg    192.168.100.36:6880  (privé)
                                             +--> Aria2 RPC 192.168.100.36:6800  (privé, /jsonrpc)
                                             +--> AIOStreams 192.168.100.36:3010 (privé)
 ```
+
+### Gitea — déployé le 1 décembre 2026
+
+| Élément | Valeur |
+| --- | --- |
+| Adresse | <https://git.skritchz.fr> (LAN/VPN uniquement) |
+| Projet Compose | `/mnt/raid1/docker/gitea/compose.yml`, service `gitea.service` activé au démarrage |
+| Image | `gitea/gitea:1.24` (version déployée : 1.24.7) |
+| Données | `/mnt/raid1/gitea` : dépôts, SQLite, clés et configuration |
+| Ports | Web `192.168.100.36:3000`; SSH Git LAN `192.168.100.36:3022` |
+| Sécurité | Assistant d'installation verrouillé, inscriptions publiques désactivées, compte `benjamin` créé au premier déploiement |
+| Secret initial | `/mnt/raid1/docker/gitea/admin.env`, mode 600 ; le supprimer après changement du mot de passe |
+
+Le clone HTTPS utilise le nom interne `git.skritchz.fr`. Le SSH Gitea n'est volontairement
+accessible qu'en LAN sur le port 3022 ; il n'est ni transféré par le proxy ni
+redirigé depuis Internet.
 
 ### AIOStreams (addon Stremio) — déployé le 12 novembre 2026
 
@@ -133,7 +157,8 @@ directement les URL externes renvoyées (débrideurs, etc.).
 | Élément | Valeur |
 | --- | --- |
 | Réseau UniFi | `Proxy DMZ`, VLAN 30, `192.168.30.0/24`, passerelle `192.168.30.1`, zone pare-feu **DMZ**, sans DHCP ni IPv6 |
-| Proxy | Conteneur Docker `caddy-proxy-caddy-1` exécuté dans une micro-VM **Kata Containers** sur le NAS, `192.168.30.10` / MAC `52:54:00:30:00:10` (macvlan sur `br-dmz`). Définition versionnée dans `caddy-proxy/` |
+| Proxy public | Conteneur Docker `caddy-proxy-caddy-public-1` dans une micro-VM **Kata Containers**, `192.168.30.10` / MAC `52:54:00:30:00:10` (macvlan sur `br-dmz`) |
+| Proxy interne | Conteneur Docker `caddy-proxy-caddy-internal-1` dans une seconde micro-VM Kata, `172.30.100.10`, publié sur `192.168.100.36:443` |
 | Ancienne VM proxy | VM libvirt `proxy` (Debian 13), **arrêtée et sans autostart** depuis le 27 novembre 2026 ; disque `/mnt/raid1/vms/proxy.qcow2` conservé pour retour arrière |
 | NAS | Sous-interface `vlan30` (sur `br0`) et pont `br-dmz`, **sans adresse IP** : `/etc/netplan/60-proxy-dmz.yaml` |
 | Câble NAS | Inchangé : LAN natif + VLAN 30 étiqueté sur le même lien |
@@ -144,7 +169,7 @@ directement les URL externes renvoyées (débrideurs, etc.).
 | De → Vers | Autorisé | Le reste |
 | --- | --- | --- |
 | WAN → proxy | TCP 443 uniquement (redirection « HTTPS to Caddy proxy ») | Bloqué ; plus aucune redirection 80 ni UDP |
-| DMZ → LAN | HA TCP 8123 ; NAS TCP 2283, 32400, 6880, 6800, 8094, 3010 | Bloqué (SSH, SMB, Cockpit, VNC, autres machines) |
+| DMZ → LAN | HA TCP 8123 ; NAS TCP 2283 | Bloqué (SSH, SMB, Cockpit, Gitea, VNC, autres machines) |
 | DMZ → Internet | TCP 443, DNS 53, NTP 123, ICMP, réponses | Bloqué (journalisé) |
 | DMZ → passerelle | DNS, DHCP, ICMP (règles système) | Administration bloquée |
 | LAN → DMZ | TCP 443 vers le proxy, ICMP, SSH depuis le PC d'administration | Bloqué (journalisé) |
@@ -157,15 +182,16 @@ d'administration ; le routage IP y est désactivé.
 
 | Nom | Accès | Backend | DNS public (Cloudflare) | DNS local (UniFi) |
 | --- | --- | --- | --- | --- |
-| `ha.skritchz.fr` | Public | Home Assistant | A → IP WAN (mise à jour par la passerelle) | A → `192.168.30.10` |
-| `photos.skritchz.fr` | Public | Immich | A → IP WAN (mise à jour par la passerelle) | A → `192.168.30.10` |
-| `downloads.skritchz.fr` | LAN + VPN | AriaNg + `/jsonrpc` | Aucun | A → `192.168.30.10` |
-| `plex.skritchz.fr` | LAN + VPN | Plex | Aucun | A → `192.168.30.10` |
+| `ha.skritchz.fr` | Public à distance, interne localement | Home Assistant | A → IP WAN (mise à jour par la passerelle) | A → `192.168.100.36` |
+| `photos.skritchz.fr` | Public à distance, interne localement | Immich | A → IP WAN (mise à jour par la passerelle) | A → `192.168.100.36` |
+| `git.skritchz.fr` | LAN + VPN | Gitea `192.168.100.36:3000` | Aucun | A → `192.168.100.36` |
+| `downloads.skritchz.fr` | LAN + VPN | AriaNg + `/jsonrpc` | Aucun | A → `192.168.100.36` |
+| `plex.skritchz.fr` | LAN + VPN | Plex | Aucun | A → `192.168.100.36` |
 | `scritch007.hopto.org` | Public (transition) | Home Assistant | No-IP | — |
 | `mangara-photos.hopto.org` | Public (transition) | Immich | No-IP | — |
-| `aio.skritchz.fr` | LAN + VPN | AIOStreams `192.168.100.36:3010` | Aucun | A → `192.168.30.10` |
-| `sync.skritchz.fr` | LAN | Copie AllDebrid | Aucun | A → `192.168.30.10` |
-| `status.skritchz.fr` | LAN | Liens vers les services | Aucun | A → `192.168.30.10` |
+| `aio.skritchz.fr` | LAN + VPN | AIOStreams `192.168.100.36:3010` | Aucun | A → `192.168.100.36` |
+| `sync.skritchz.fr` | LAN | Copie AllDebrid | Aucun | A → `192.168.100.36` |
+| `status.skritchz.fr` | LAN | Liens vers les services | Aucun | A → `192.168.100.36` |
 
 - DNS de `skritchz.fr` hébergé chez **Cloudflare** (nuage gris : aucun proxy
   Cloudflare). Les enregistrements e-mail IONOS (MX, SPF, DMARC) ont été conservés.
@@ -178,6 +204,10 @@ d'administration ; le routage IP y est désactivé.
 - Certificats **Let's Encrypt** obtenus et renouvelés automatiquement par Caddy :
   DNS-01 via l'API Cloudflare pour les noms `skritchz.fr`, TLS-ALPN-01 sur le
   port 443 pour les noms No-IP. Aucun port 80 nécessaire.
+- Le proxy interne obtient ses certificats de la même façon avec DNS-01. Il
+  crée puis supprime les enregistrements TXT `_acme-challenge` publics ; aucun
+  A/AAAA/CNAME public n'est requis pour `git`, `downloads`, `plex`, `aio`,
+  `sync` ou `status`.
 - Le jeton API Cloudflare (droits « Edit DNS » limités à la zone `skritchz.fr`)
   est stocké uniquement dans `/mnt/raid1/docker/caddy-proxy/caddy.env` sur le NAS
   (benjamin, 600).
@@ -185,8 +215,11 @@ d'administration ; le routage IP y est désactivé.
   `192.168.100.0/24` ou, pour ceux accessibles par VPN, `192.168.60.0/24`,
   quel que soit l'en-tête `X-Forwarded-For`. Les sites `sync` et `status`
   acceptent uniquement le LAN.
-- Home Assistant fait confiance au proxy `192.168.30.10/32` (Paramètres →
-  Système → Réseau) ; l'entrée `172.30.33.0/24` (Nginx Proxy Manager interne) est conservée.
+- Home Assistant fait confiance au proxy public `192.168.30.10/32` (Paramètres
+  → Système → Réseau). Pour le chemin LAN, Caddy retire `X-Forwarded-For`, afin
+  que Home Assistant ne traite pas le proxy interne comme un intermédiaire non
+  approuvé. L'entrée `172.30.33.0/24` (Nginx Proxy Manager interne) est
+  conservée.
 
 ### Caddy (Kata Containers)
 
@@ -200,9 +233,10 @@ avec son propre noyau (6.18) au lieu de partager celui du NAS.
 | --- | --- |
 | Kata | 4.4.0 (archive statique officielle, sha256 vérifié) dans `/opt/kata` |
 | Runtime Docker | `kata` → `/opt/kata/runtime-rs/bin/containerd-shim-kata-v2`, déclaré dans `/etc/docker/daemon.json` (pris en compte par `systemctl reload docker`, sans redémarrer les conteneurs) |
-| Déploiement | `/mnt/raid1/docker/caddy-proxy` : fichiers Compose, `caddy.env`, `data/` (certificats, root 700), `config/`, `logs/` (`caddy.log`, `access.log`) |
+| Déploiement | `/mnt/raid1/docker/caddy-proxy` : fichiers Compose, `caddy.env`, états distincts `data/` et `data-internal/`, `config*`, `logs*` |
 | Service | `caddy-proxy.service` (`docker compose up --wait`, exige le montage RAID), activé au démarrage |
-| Réseau | macvlan sur `br-dmz`, IP/MAC fixes reprises de l'ancienne VM ; DNS `192.168.30.1` via `resolv.conf` monté (Kata ne voit pas le résolveur interne de Docker) |
+| Réseau public | macvlan sur `br-dmz`, `192.168.30.10`; DNS `192.168.30.1` |
+| Réseau interne | bridge Docker `172.30.100.0/24`, Caddy `172.30.100.10`, publié sur `192.168.100.36:443` ; DNS `192.168.100.1` |
 | Mise à jour | Modifier `caddy-proxy/`, puis `caddy-proxy\deploy.ps1` depuis le PC (courte coupure) |
 
 ```bash
@@ -211,7 +245,8 @@ cd /mnt/raid1/docker/caddy-proxy
 systemctl status caddy-proxy
 docker compose ps
 sudo tail -f logs/caddy.log
-docker exec caddy-proxy-caddy-1 uname -r   # noyau de la micro-VM
+docker exec caddy-proxy-caddy-public-1 uname -r
+docker exec caddy-proxy-caddy-internal-1 uname -r
 ```
 
 Bascule effectuée le 27 novembre 2026 après un essai parallèle sur `.11` ;
@@ -272,6 +307,10 @@ automatiques Debian : mettre à jour en changeant les versions du Dockerfile.
 |   |   +-- compose.yml.bak-*      ancien fichier conservé
 |   |   +-- start-immich.bat       vestige Windows, non utilisé par systemd
 |   |
+|   +-- gitea/
+|   |   +-- compose.yml            définition du service Gitea
+|   |   +-- admin.env              identifiants initiaux, mode 600
+|   |
 |   +-- downloads/
 |   |   +-- compose.yml            services Aria2 et AriaNg
 |   |   +-- config/
@@ -283,6 +322,8 @@ automatiques Debian : mettre à jour en changeant les versions du Dockerfile.
 |   |   +-- immich-20261111-175052/ sauvegarde préalable à la migration
 |   |
 |   +-- NAS-UTILISATION.txt         aide d'utilisation sur le NAS
+|
++-- gitea/                          dépôts Git, SQLite, clés et configuration
 |
 +-- vms/
 |   +-- Home Assistant.vmdk        disque utilisé par la VM
@@ -315,6 +356,7 @@ L'ancien dossier `/mnt/raid1/immich/Immich` a été déplacé vers
 | `/mnt/raid1/docker/downloads/config` | Aria2 : `/config` | Réglages et file persistante |
 | `/mnt/raid1/docker/immich/data` | Immich serveur : `/data` | Via volume nommé `immich_server-data` avec liaison au dossier RAID |
 | `/mnt/raid1/docker/immich/postgres` | PostgreSQL : `/var/lib/postgresql/data` | Via volume nommé `immich_postgres-data` avec liaison au dossier RAID |
+| `/mnt/raid1/gitea` | Gitea : `/data` | Dépôts, SQLite, clés et configuration applicative |
 | Volume `immich_model-cache` | Machine-learning : `/cache` | Cache conservé dans le stockage Docker, hors dossier Immich du RAID |
 
 Le cache de modèles est actuellement sous
@@ -335,11 +377,14 @@ sur le disque système.
 | Docker Compose téléchargements | `/mnt/raid1/docker/downloads/compose.yml` |
 | Réglages Aria2 | `/mnt/raid1/docker/downloads/config/aria2.conf` |
 | Connexion AriaNg / secret RPC | `/mnt/raid1/docker/downloads/connexion.txt` |
+| Docker Compose Gitea | `/mnt/raid1/docker/gitea/compose.yml` |
+| Données Gitea | `/mnt/raid1/gitea` |
 | Réglages de l'interface AriaNg | Stockage local du navigateur ; à renseigner sur un autre navigateur |
 | Samba | `/etc/samba/smb.conf` |
 | Service Plex | `/etc/systemd/system/plex.service` |
 | Service Immich | `/etc/systemd/system/immich.service` |
 | Service téléchargements | `/etc/systemd/system/downloads.service` |
+| Service Gitea | `/etc/systemd/system/gitea.service` |
 | Service VM Home Assistant | `/etc/systemd/system/home-assistant-vm.service` |
 | Définition KVM/libvirt Home Assistant | `/etc/libvirt/qemu/home-assistant.xml` |
 | Configuration applicative Home Assistant | Dans le système de la VM, donc dans son disque VMDK |
@@ -417,9 +462,10 @@ sudo virsh list --all
 sudo systemctl restart plex
 sudo systemctl restart downloads
 sudo systemctl restart immich
+sudo systemctl restart gitea
 
 # Journaux
-sudo journalctl -u plex -u downloads -u immich -n 100 --no-pager
+sudo journalctl -u plex -u downloads -u immich -u gitea -n 100 --no-pager
 cd /mnt/raid1/docker/immich
 docker compose logs --tail 100
 

@@ -21,7 +21,8 @@ use tokio::{
 };
 
 const BIND: &str = "192.168.100.36:8094";
-const PROXY: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 30, 10));
+const DMZ_PROXY: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 30, 10));
+const INTERNAL_PROXY: IpAddr = IpAddr::V4(Ipv4Addr::new(172, 30, 100, 10));
 const SYNC_HOST: &str = "sync.skritchz.fr";
 const SYNC_ORIGIN: &str = "https://sync.skritchz.fr";
 const SOURCE: &str = "/mnt/alldebrid";
@@ -408,7 +409,9 @@ fn allowed_request(peer: IpAddr, host: &str, origin: Option<&str>, mutation: boo
         IpAddr::V6(_) => false,
     } && host == BIND
         && (!mutation || origin == Some("http://192.168.100.36:8094"));
-    let proxied = peer == PROXY && host == SYNC_HOST && (!mutation || origin == Some(SYNC_ORIGIN));
+    let proxied = (peer == DMZ_PROXY || peer == INTERNAL_PROXY)
+        && host == SYNC_HOST
+        && (!mutation || origin == Some(SYNC_ORIGIN));
     direct || proxied
 }
 
@@ -530,10 +533,18 @@ mod tests {
 
     #[test]
     fn allows_sync_hostname_only_through_the_proxy() {
-        let proxy = "192.168.30.10".parse().unwrap();
+        let proxy = DMZ_PROXY;
+        let internal_proxy = INTERNAL_PROXY;
         let other = "192.168.30.11".parse().unwrap();
         let lan = "192.168.100.42".parse().unwrap();
         assert!(allowed_request(proxy, SYNC_HOST, None, false));
+        assert!(allowed_request(internal_proxy, SYNC_HOST, None, false));
+        assert!(allowed_request(
+            internal_proxy,
+            SYNC_HOST,
+            Some(SYNC_ORIGIN),
+            true
+        ));
         assert!(allowed_request(proxy, SYNC_HOST, Some(SYNC_ORIGIN), true));
         assert!(!allowed_request(proxy, SYNC_HOST, None, true));
         assert!(!allowed_request(

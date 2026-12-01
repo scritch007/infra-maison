@@ -29,13 +29,6 @@
 	}
 }
 
-(private_only) {
-	@outside not remote_ip 192.168.100.0/24 192.168.60.0/24
-	handle @outside {
-		abort
-	}
-}
-
 (access_log) {
 	log {
 		output file /var/log/caddy/access.log {
@@ -57,31 +50,4 @@ photos.skritchz.fr {
 	reverse_proxy 192.168.100.36:2283
 }
 
-downloads.skritchz.fr {
-	import cloudflare_dns
-	import access_log
-	import private_only
-	handle /jsonrpc* {
-		reverse_proxy 192.168.100.36:6800
-	}
-	handle {
-		reverse_proxy 192.168.100.36:6880
-	}
-}
-
-plex.skritchz.fr {
-	import cloudflare_dns
-	import access_log
-	import private_only
-	reverse_proxy 192.168.100.36:32400
-}
-
-aio.skritchz.fr {
-	import cloudflare_dns
-	import access_log
-	import private_only
-	reverse_proxy 192.168.100.36:3010
-}
-
 import /etc/caddy/legacy-hopto.caddy
-import /etc/caddy/sites.caddy
